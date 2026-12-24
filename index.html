@@ -21,6 +21,11 @@ main{flex:1;display:flex;flex-direction:column;overflow:hidden}
 .map{flex:1;position:relative;background:var(--ground);overflow:hidden}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 .gps{position:absolute;left:12px;top:12px;background:var(--bg);border-radius:22px;padding:9px 14px;font-weight:600;font-size:15px}
+.sat{position:absolute;left:12px;top:60px;display:grid;gap:8px;justify-items:start}
+.sat button{min-height:44px;border-radius:22px;background:var(--bg);font-size:15px}.sat [aria-pressed=true]{background:var(--act);color:#fff}
+.credit{position:absolute;right:0;bottom:0;max-width:62%;padding:3px 8px;background:var(--bg);color:var(--soft);font-size:11px;line-height:1.3;border-top-left-radius:8px}
+.credit a{color:inherit}
+progress{width:100%;height:12px;accent-color:var(--act)}
 .zoom{position:absolute;right:12px;top:12px;display:grid;gap:8px}
 .zoom button{width:46px;min-height:46px;padding:0;border-radius:23px;background:var(--bg);display:grid;place-items:center}
 .zoom svg{width:22px;height:22px;stroke:currentColor;stroke-width:2.2;fill:none;stroke-linecap:round;stroke-linejoin:round}
@@ -54,6 +59,8 @@ ol{margin:0;padding-left:22px}
 <section class="view" id="v-map">
   <div class="map"><canvas id="cv" role="img" aria-label="Drawing of your track, north up"></canvas>
     <div class="gps" id="gps" role="status">Location off</div>
+    <div class="sat"><button id="satb" aria-pressed="false">Satellite</button><button id="sats" hidden>Save for offline</button></div>
+    <div class="credit" id="credit" hidden><a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025), CC BY-NC-SA 4.0</div>
     <div class="zoom">
       <button id="zin" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       <button id="zout" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
@@ -258,6 +265,82 @@ $('dark').addEventListener('pointerdown', () => { const n = Date.now(); if (n - 
 const cv = $('cv'), cx = cv.getContext('2d');
 let center = null, mpp = 2, needDraw = true, viewing = null;
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n);
+/* ---------- Satellite pictures: EOxCloudless, about 10 m per pixel, free for non-commercial use ----------
+   sw.js keeps every picture that has been loaded, so saved areas also show with no signal. */
+const SAT = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025_3857/default/g/', ZMAX = 14;
+const satUrl = (z, x, y) => `${SAT}${z}/${y}/${x}.jpg`;
+let sat = false; try { sat = localStorage.getItem('sat') === '1'; } catch {}
+const pics = new Map();
+const tileX = (lon, z) => (lon + 180) / 360 * 2 ** z;
+const tileY = (lat, z) => (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * 2 ** z;
+const tileLat = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / 2 ** z))) * 180 / Math.PI;
+function pic(z, x, y) {
+  const k = `${z}/${x}/${y}`; let t = pics.get(k);
+  if (t && t.bad && Date.now() - t.bad > 20000) { pics.delete(k); t = null; }
+  if (t) { pics.delete(k); pics.set(k, t); return t; }      // most recently used goes last
+  t = { ok: false, bad: 0, img: new Image() };
+  t.img.onload = () => { t.ok = true; needDraw = true; }; t.img.onerror = () => { t.bad = Date.now(); needDraw = true; };
+  t.img.src = satUrl(z, x, y); pics.set(k, t);
+  if (pics.size > 260) pics.delete(pics.keys().next().value);
+  return t;
+}
+function drawSat(W, H, f, at) {
+  const K = Math.PI / 180 * 6371008.8, c = Math.cos(f.lat * Math.PI / 180), dLat = H / 2 * mpp / K, dLon = W / 2 * mpp / (K * c);
+  const z = Math.max(3, Math.min(ZMAX, Math.round(Math.log2(156543 * c / mpp) + .4))), n = 2 ** z;
+  const x0 = Math.floor(tileX(f.lon - dLon, z)), x1 = Math.floor(tileX(f.lon + dLon, z)), y0 = Math.max(0, Math.floor(tileY(Math.min(85, f.lat + dLat), z))), y1 = Math.min(n - 1, Math.floor(tileY(Math.max(-85, f.lat - dLat), z)));
+  let missing = 0;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const wx = ((x % n) + n) % n, a = at({ lat: tileLat(y, z), lon: x / n * 360 - 180 }), b = at({ lat: tileLat(y + 1, z), lon: (x + 1) / n * 360 - 180 });
+    // Use this picture, or the matching part of a coarser one until it arrives.
+    let shown = false;
+    for (let up = 0; up <= 6 && z - up >= 3; up++) {
+      const s = 2 ** up, t = pic(z - up, Math.floor(wx / s), Math.floor(y / s));
+      if (t.ok) { const w = t.img.naturalWidth / s; cx.drawImage(t.img, (wx % s) * w, (y % s) * w, w, w, a[0], a[1], b[0] - a[0] + .6, b[1] - a[1] + .6); shown = true; break; }
+      if (!t.bad && up >= 2) break;                          // still loading: do not ask for ever more
+    }
+    if (!shown) missing++;
+  }
+  return missing;
+}
+function showSat() { $('satb').setAttribute('aria-pressed', sat); $('sats').hidden = $('credit').hidden = !sat; needDraw = true; }
+$('satb').onclick = () => { sat = !sat; try { localStorage.setItem('sat', sat ? '1' : '0'); } catch {} showSat(); };
+function area(c, km) {
+  const K = Math.PI / 180 * 6371.0088, dLat = km / K, dLon = km / (K * Math.cos(c.lat * Math.PI / 180)), out = [];
+  for (let z = 7; z <= ZMAX; z++)
+    for (let y = Math.floor(tileY(c.lat + dLat, z)); y <= Math.floor(tileY(c.lat - dLat, z)); y++)
+      for (let x = Math.floor(tileX(c.lon - dLon, z)); x <= Math.floor(tileX(c.lon + dLon, z)); x++) out.push(satUrl(z, x, y));
+  return out;
+}
+$('sats').onclick = () => {
+  const c = { ...focus() }, opt = [10, 25, 50].map(k => `<option value="${k}" ${k === 25 ? 'selected' : ''}>${k} km each way, about ${Math.max(1, Math.round(area(c, k).length * .02))} MB</option>`).join('');
+  form(`<h2>Save satellite for offline</h2><p>Saves the area around the centre of the map. Move the map to where you are going first, and use Wi-Fi.</p>
+    <label>Area<select id="ak">${opt}</select></label><button class="go">Save this area</button><button type="button" data-close>Cancel</button><button type="button" class="del" id="ad">Delete all saved pictures</button>`, () => { setTimeout(saveArea, 0, c, +$('ak').value); });
+  $('ad').onclick = async () => { await caches.delete('sat-tiles'); note('Deleted', 'Saved satellite pictures were removed. Your routes and spots are not affected.'); };
+};
+async function saveArea(c, km) {
+  if (!offlineReady) return note('Not ready yet', 'Open the app from its Home Screen icon with internet, wait for "Ready to use without signal", then try again.');
+  const urls = area(c, km), store = await caches.open('sat-tiles'); let next = 0, done = 0, bad = 0, stop = false;
+  form(`<h2>Saving satellite pictures</h2><progress id="pg" max="${urls.length}" value="0"></progress><p id="pt"></p><p class="soft">Keep this screen open until it finishes.</p><button>Stop</button>`, () => { stop = true; });
+  const quit = () => { stop = true; }; dlg.addEventListener('close', quit, { once: true });
+  let lock; try { lock = await navigator.wakeLock.request('screen'); } catch {}
+  const get = async u => {
+    if (await store.match(u)) return;
+    for (let i = 0; ; i++) try { let r; const o = { signal: AbortSignal.timeout(20000) };
+      try { r = await fetch(u, o); } catch { r = await fetch(u, { ...o, mode: 'no-cors' }); }
+      if (!r.ok && r.type !== 'opaque') throw new Error(r.status); await store.put(u, r); return; }
+      catch (e) { if (i === 2 || stop) throw e; await new Promise(w => setTimeout(w, 800 * (i + 1))); }
+  };
+  await Promise.all(Array.from({ length: 5 }, async () => {
+    while (!stop && next < urls.length) { try { await get(urls[next++]); } catch { bad++; } done++;
+      if ($('pg')) { $('pg').value = done; $('pt').textContent = `${done} of ${urls.length} pictures`; } }
+  }));
+  try { lock && await lock.release(); } catch {} 
+  if (stop) return;
+  dlg.removeEventListener('close', quit); needDraw = true;
+  try { navigator.storage.persist(); } catch {}
+  note(bad ? 'Partly saved' : 'Area saved', bad ? `${bad} of ${urls.length} pictures did not download. Save the same area again to get the rest.` : `Satellite pictures for ${km} km each way now work without signal. Check once in Airplane Mode before you leave.`);
+}
+
 const probe = document.createElement('i'); probe.hidden = true; document.body.append(probe);
 const colour = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
 const shown = () => { const o = []; if (viewing) o.push({ pts: viewing.points, c: '--track', w: 5 }); if (goal && goal.guide) o.push({ pts: goal.guide.points, c: '--guide', w: 7, dest: true }); if (live.length) o.push({ pts: live, c: '--track', w: 5 }); return o; };
@@ -273,7 +356,8 @@ function draw() {
   const f = focus(), at = p => { const o = Nav.offset(p, f); return [W / 2 + o.x / mpp, H / 2 - o.y / mpp]; };
   const ink = colour('--ink'), ground = colour('--ground');
   const st = step(mpp * 90), gap = st / mpp, K = Math.PI / 180 * 6371008.8, mod = (a, b) => ((a % b) + b) % b;
-  cx.strokeStyle = ink; cx.globalAlpha = .1; cx.lineWidth = 1; cx.beginPath();
+  if (sat) drawSat(W, H, f, at);
+  cx.strokeStyle = sat ? '#fff' : ink; cx.globalAlpha = sat ? .18 : .1; cx.lineWidth = 1; cx.beginPath();
   for (let x = mod(W / 2 - (f.lon * K * Math.cos(f.lat * Math.PI / 180) % st) / mpp, gap); x < W; x += gap) { cx.moveTo(x, 0); cx.lineTo(x, H); }
   for (let y = mod(H / 2 + (f.lat * K % st) / mpp, gap); y < H; y += gap) { cx.moveTo(0, y); cx.lineTo(W, y); }
   cx.stroke(); cx.globalAlpha = 1;
@@ -285,7 +369,9 @@ function draw() {
       if (!l) { solid.moveTo(...q); l = q; }
       else if (p.gap) { dash.moveTo(...l); dash.lineTo(...q); solid.moveTo(...q); l = q; }
       else if (Math.abs(q[0] - l[0]) + Math.abs(q[1] - l[1]) >= 2 || i === t.pts.length - 1 || t.pts[i + 1].gap) { solid.lineTo(...q); l = q; } });
-    cx.strokeStyle = c; cx.lineCap = cx.lineJoin = 'round'; cx.lineWidth = t.w; cx.stroke(solid);
+    cx.strokeStyle = c; cx.lineCap = cx.lineJoin = 'round'; 
+    if (sat) { cx.strokeStyle = '#fff'; cx.lineWidth = t.w + 4; cx.stroke(solid); cx.strokeStyle = c; }
+    cx.lineWidth = t.w; cx.stroke(solid);
     cx.lineWidth = 3; cx.setLineDash([4, 9]); cx.stroke(dash); cx.setLineDash([]);
     const e = at(t.dest ? t.pts[t.pts.length - 1] : t.pts[0]); dot(e, 9, '#fff'); dot(e, 6, c);
     if (t.dest || !(goal && goal.guide && Nav.dist(t.pts[0], goal.guide.points[goal.guide.points.length - 1]) < 30)) label(t.dest ? 'Destination' : 'Start', e);
@@ -296,8 +382,10 @@ function draw() {
     if (a > 14) { cx.globalAlpha = .13; dot(p, Math.min(a, 3000), c); cx.globalAlpha = 1; }
     dot(p, 12, '#fff'); dot(p, 9, fresh() ? c : '#777');
     if (facing() != null) { cx.save(); cx.translate(...p); cx.rotate(facing() * Math.PI / 180); cx.fillStyle = c; cx.beginPath(); cx.moveTo(0, -26); cx.lineTo(9, -12); cx.lineTo(-9, -12); cx.fill(); cx.restore(); } }
-  cx.strokeStyle = cx.fillStyle = ink; cx.lineWidth = 2; cx.beginPath(); cx.moveTo(16, H - 20); cx.lineTo(16, H - 14); cx.lineTo(16 + gap, H - 14); cx.lineTo(16 + gap, H - 20); cx.stroke();
-  cx.textAlign = 'left'; cx.font = '600 13px system-ui'; cx.fillText((st >= 1000 ? st / 1000 + ' km' : st + ' m') + ', north up', 20, H - 24);
+  if (sat) { cx.globalAlpha = .85; cx.fillStyle = ground; cx.fillRect(8, H - 74, Math.max(gap + 16, 112), 34); cx.globalAlpha = 1; }
+  const by = sat ? H - 34 : H;                               // leave room for the picture credit
+  cx.strokeStyle = cx.fillStyle = ink; cx.lineWidth = 2; cx.beginPath(); cx.moveTo(16, by - 20); cx.lineTo(16, by - 14); cx.lineTo(16 + gap, by - 14); cx.lineTo(16 + gap, by - 20); cx.stroke();
+  cx.textAlign = 'left'; cx.font = '600 13px system-ui'; cx.fillText((st >= 1000 ? st / 1000 + ' km' : st + ' m') + ', north up', 20, by - 24);
 }
 const zoom = k => { mpp = Math.min(2000, Math.max(.1, mpp * k)); needDraw = true; };
 function fit() {
@@ -426,7 +514,7 @@ document.querySelector('nav').onclick = e => { const b = e.target.closest('[data
   } catch { failed = 'Storage is not available, so nothing can be saved. Turn off Private Browsing.'; }
   try { const p = await navigator.permissions.query({ name: 'geolocation' }); if (p.state === 'granted') watch(); } catch {}
   if (rec) watch();
-  keepAwake(); refresh(); draw();
+  showSat(); keepAwake(); refresh(); draw();
   if ('serviceWorker' in navigator) { try { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; offlineReady = true; refresh(); } catch {} }
 })();
 }
