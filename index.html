@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Desert Track</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Desert Track">
+<link rel="apple-touch-icon" href="icon.png"><link rel="icon" href="icon.png"><link rel="manifest" href="manifest.json">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#16181a);--ground:light-dark(#f3f2ee,#0e1011);--ink:light-dark(#15181a,#f4f4f2);--soft:light-dark(#555b60,#b0b5b9);--quiet:light-dark(#e6e5e0,#2a2e31);--line:light-dark(#d5d4ce,#33383b);--act:#b8380a;--link:light-dark(#b8380a,#ff9058);--guide:light-dark(#0a62d0,#5aa2ff);--warn:light-dark(#a8101f,#ff8088);--track:#e0480d}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.4 -apple-system,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden;overscroll-behavior:none;-webkit-tap-highlight-color:transparent;padding-top:env(safe-area-inset-top)}
+[hidden]{display:none!important}
+button,input,select,textarea{font:inherit;color:inherit}
+button{border:0;border-radius:14px;min-height:54px;padding:0 14px;font-weight:600;background:var(--quiet);touch-action:manipulation;-webkit-user-select:none;user-select:none}
+button.go{background:var(--act);color:#fff}button:disabled{opacity:.4}button:active{opacity:.7}
+button.del{color:var(--warn);background:none}
+:focus-visible{outline:3px solid var(--guide);outline-offset:2px}
+main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+.view{flex:1;display:flex;flex-direction:column;overflow:hidden}
+.map{flex:1;position:relative;background:var(--ground);overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.gps{position:absolute;left:12px;top:12px;background:var(--bg);border-radius:22px;padding:9px 14px;font-weight:600;font-size:15px}
+.zoom{position:absolute;right:12px;top:12px;display:grid;gap:8px}
+.zoom button{width:46px;min-height:46px;padding:0;border-radius:23px;background:var(--bg);display:grid;place-items:center}
+.zoom svg{width:22px;height:22px;stroke:currentColor;stroke-width:2.2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.panel{padding:14px 16px;display:grid;gap:10px;border-top:1px solid var(--line)}
+.row{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px}
+.stat b{display:block;font-size:22px;line-height:1.2;font-variant-numeric:tabular-nums}.stat span,.soft{color:var(--soft);font-size:14px}
+.warn{color:var(--warn);font-weight:600;font-size:15px}
+p{margin:0}
+.guide{display:grid;grid-template-columns:104px minmax(0,1fr);gap:14px;align-items:center}
+.guide svg{width:104px;height:104px;fill:var(--guide)}.guide.off svg{fill:var(--warn)}
+.guide b{display:block;font-size:40px;line-height:1.1;font-variant-numeric:tabular-nums}
+.compass{font-size:46px;font-weight:700;text-align:center}
+nav{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line);padding-bottom:max(env(safe-area-inset-bottom),4px)}
+nav button{background:none;border-radius:0;min-height:52px;color:var(--soft)}nav [aria-current=page]{color:var(--link);box-shadow:inset 0 3px var(--link)}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 16px 8px}
+h1{font-size:28px;margin:0;overflow-wrap:anywhere}h2{font-size:22px;margin:0}
+header button{min-height:44px}
+.list{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 16px 16px}
+.item{width:100%;display:flex;justify-content:space-between;align-items:center;gap:12px;text-align:left;background:none;border-radius:0;border-bottom:1px solid var(--line);padding:12px 0;font-weight:400}
+.item b{display:block;overflow-wrap:anywhere}.item div:last-child:not(:first-child){text-align:right;flex:none}
+.empty{padding:40px 0;color:var(--soft)}
+dialog{border:0;border-radius:20px;background:var(--bg);color:var(--ink);padding:20px;width:min(420px,calc(100vw - 32px));max-height:85vh;overflow:auto}
+dialog::backdrop{background:#0009}
+dialog form{display:grid;gap:12px}label{display:grid;gap:4px;font-size:14px;color:var(--soft)}
+input,select,textarea{width:100%;min-height:48px;border:1px solid var(--line);border-radius:10px;background:var(--ground);padding:10px 12px;font-size:17px;color:var(--ink)}
+#dark{position:fixed;inset:0;background:#000;color:#8b8b8b;display:grid;place-content:center;text-align:center;gap:10px;z-index:9;touch-action:none;-webkit-user-select:none;user-select:none}
+#dark b{font-size:44px;font-variant-numeric:tabular-nums}
+ol{margin:0;padding-left:22px}
+</style></head><body>
+<main>
+<section class="view" id="v-map">
+  <div class="map"><canvas id="cv" role="img" aria-label="Drawing of your track, north up"></canvas>
+    <div class="gps" id="gps" role="status">Location off</div>
+    <div class="zoom">
+      <button id="zin" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button id="zout" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button id="fit" aria-label="Show whole route"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6"/></svg></button>
+      <button id="me" aria-label="Centre on me"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+    </div></div>
+  <div class="panel" id="panel"></div>
+</section>
+<section class="view" id="v-routes" hidden><header><h1>Routes</h1><button id="more">Backup</button></header><div class="list" id="routes"></div></section>
+<section class="view" id="v-spots" hidden><header><h1>Spots</h1><button id="addspot">Add</button></header><div class="list" id="spots"></div></section>
+</main>
+<nav><button data-tab="map" aria-current="page">Map</button><button data-tab="routes">Routes</button><button data-tab="spots">Spots</button></nav>
+<dialog id="dlg"></dialog>
+<div id="dark" hidden><span id="dk1"></span><b id="dk2"></b><span id="dk3"></span><span>Recording. Double-tap to wake.</span></div>
+<input type="file" id="file" accept=".gpx,application/gpx+xml,text/xml,application/xml" hidden>
+<script src="nav.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id), esc = Nav.esc;
+const KINDS = { place: 'Place', camp: 'Camp', water: 'Water', car: 'Vehicle', fuel: 'Fuel', view: 'Viewpoint', hazard: 'Hazard' };
+
+/* ---------- Storage: everything stays in this phone's database ---------- */
+let db;
+const open = () => new Promise((ok, no) => {
+  const r = indexedDB.open('desert-track', 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('routes', { keyPath: 'id' }); r.result.createObjectStore('spots', { keyPath: 'id' });
+    r.result.createObjectStore('points', { autoIncrement: true }).createIndex('r', 'r'); };
+  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+});
+function tx(stores, work) {
+  return new Promise((ok, no) => {
+    const t = db.transaction(stores, 'readwrite', { durability: 'strict' }); let out;
+    t.oncomplete = () => ok(out && out.result); t.onabort = t.onerror = () => no(t.error); out = work(t);
+  });
+}
+const put = (s, v) => tx([s], t => t.objectStore(s).put(v));
+const all = s => tx([s], t => t.objectStore(s).getAll());
+const addPoints = (id, pts) => tx(['points'], t => { const s = t.objectStore('points'); for (const p of pts) s.add({ r: id, p }); });
+const getPoints = async id => (await tx(['points'], t => t.objectStore('points').index('r').getAll(id))).map(x => x.p);
+const dropRoute = id => tx(['routes', 'points'], t => { t.objectStore('routes').delete(id);
+  const s = t.objectStore('points'); s.index('r').getAllKeys(id).onsuccess = e => { for (const k of e.target.result) s.delete(k); }; });
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+/* ---------- State ---------- */
+let routes = [], spots = [], live = [], rec = null, resumed = false, interrupted = false;
+let pos = null, compass = null, denied = false, watching = false, goal = null, advice = null, failed = '';
+let offlineReady = false, wake = null, tab = 'map';
+const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const fresh = () => pos && Date.now() - pos.t < 15000;
+const facing = () => fresh() && pos.speed > 1.8 && pos.heading != null && !isNaN(pos.heading) ? pos.heading : compass;
+
+/* ---------- Text ---------- */
+const fd = m => m < 995 ? Math.round(m / 5) * 5 + ' m' : m < 99950 ? (m / 1000).toFixed(1) + ' km' : Math.round(m / 1000) + ' km';
+const ft = s => { s = Math.max(0, s | 0); const m = (s / 60 | 0) % 60, z = n => String(n).padStart(2, '0'); return s >= 3600 ? `${s / 3600 | 0}:${z(m)}:${z(s % 60)}` : `${m}:${z(s % 60)}`; };
+const fc = d => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(Nav.norm(d) / 45) % 8];
+const when = t => new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const stat = (l, v) => `<div class="stat"><b>${esc(v)}</b><span>${l}</span></div>`;
+
+/* ---------- GPS, compass, screen ---------- */
+let watchId = null;
+function watch() {
+  if (watching || !navigator.geolocation) return;
+  watching = true;
+  if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = navigator.geolocation.watchPosition(p => {
+    const c = p.coords; denied = false;
+    pos = { lat: c.latitude, lon: c.longitude, alt: c.altitude || 0, acc: c.accuracy, speed: c.speed, heading: c.heading, t: p.timestamp > 1e12 ? p.timestamp : Date.now() };
+    record(); guideNow(); refresh();
+  }, e => { if (e.code === 1) { denied = true; watching = false; } refresh(); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+}
+let compassOn = false;
+async function startCompass() {            // iPhone only allows this from a tap
+  if (compassOn || !window.DeviceOrientationEvent) return;
+  try {
+    if (DeviceOrientationEvent.requestPermission && await DeviceOrientationEvent.requestPermission() !== 'granted') return;
+    compassOn = true;
+    const on = e => { const h = e.webkitCompassHeading ?? (e.absolute && e.alpha != null ? 360 - e.alpha : null);
+      if (h != null && !(e.webkitCompassAccuracy < 0)) { compass = Nav.norm(h); needDraw = true; turnArrow(); } };
+    addEventListener('deviceorientation', on); addEventListener('deviceorientationabsolute', on);
+  } catch {}
+}
+async function keepAwake() {
+  const want = (rec || goal) && document.visibilityState === 'visible';
+  try {
+    if (want && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
+    else if (!want && wake) { await wake.release(); wake = null; }
+  } catch { wake = null; }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { if (rec) resumed = true; }
+  else { watching = false; watch(); keepAwake(); refresh(); }
+});
+
+/* ---------- Recording ---------- */
+let queue = Promise.resolve();
+function record() {
+  if (!rec || !fresh()) return;
+  const p = Nav.accept(pos, live[live.length - 1], resumed);
+  if (!p) return;
+  const q = { lat: p.lat, lon: p.lon, alt: p.alt, acc: p.acc, t: p.t, gap: p.gap };
+  if (q.gap) interrupted = true; else if (live.length) rec.dist += Nav.dist(live[live.length - 1], q);
+  live.push(q); resumed = false;
+  const id = rec.id;
+  queue = queue.then(() => addPoints(id, [q])).then(() => { failed = ''; }, () => { failed = 'Points are not being saved. Free some space on the phone.'; });
+}
+async function startRec() {
+  startCompass();
+  const r = { id: newId(), name: 'Route ' + when(Date.now()), t: Date.now(), end: null, dist: 0, active: true };
+  try { await put('routes', r); } catch { return note('Recording did not start', 'This phone refused to store the route. Free some space and try again.'); }
+  live = []; resumed = interrupted = false; rec = r; record(); keepAwake(); refresh();
+  try { navigator.storage.persist(); } catch {}
+}
+async function finishRec() {
+  await queue;
+  const r = rec;
+  if (live.length < 2) { await dropRoute(r.id); rec = null; live = []; keepAwake(); refresh(); return note('Nothing to save', 'You had not moved far enough for a route.'); }
+  const done = { ...r, active: false, end: live[live.length - 1].t, dist: Nav.length(live) };
+  try { await put('routes', done); } catch { return note('Not saved yet', 'Free some space on the phone and try again. The recording is still running.'); }
+  routes.unshift(done); rec = null; live = []; keepAwake(); refresh();
+  rename(done, 'Route saved');
+}
+
+/* ---------- Guidance ---------- */
+function setGoal(g) { startCompass(); goal = g; advice = null; show('map'); guideNow(); center = null; keepAwake(); refresh(); }
+function guideNow() {
+  if (!goal || !pos) return;
+  const was = advice;
+  if (goal.guide) advice = goal.guide.advise(pos, Math.max(0, pos.speed || 0));
+  else { const d = Nav.dist(pos, goal.spot); advice = { bearing: Nav.bearing(pos, goal.spot), remaining: d, arrived: d <= 25 }; }
+  if (was && advice.isOff && !was.isOff && navigator.vibrate) navigator.vibrate(400);
+}
+const toStart = (pts, title, done) => { const g = Nav.guide(pts, true); if (g) setGoal({ guide: g, title, done }); };
+function advText(a) {
+  const dir = `${fc(a.bearing)} ${Math.round(a.bearing) % 360}°`;
+  if (a.arrived) return goal.done;
+  if (goal.spot) return `Straight line ${dir}. Check the ground ahead.`;
+  if (a.isOff) return `Off track by ${fd(a.off)}. Go ${dir} to rejoin.`;
+  if (a.gap) return `${fd(a.gap)} not recorded here. Take care, go ${dir}.`;
+  return `On your track. Go ${dir}.`;
+}
+function turnArrow() {
+  const f = facing(), el = $('arrow');
+  if (el && advice && f != null) el.style.transform = `rotate(${advice.bearing - f}deg)`;
+  else if (goal && advice && !el && f != null && !advice.arrived) refresh();
+}
+
+/* ---------- Bottom panel ---------- */
+let panelKey = '';
+const ACT = {
+  allow() { denied = false; watching = false; watch(); startCompass(); },
+  start: startRec, spot: () => editSpot(), dim, end() { goal = advice = null; keepAwake(); refresh(); },
+  back() { toStart(live, 'Back to start', 'You are back at the start'); },
+  finish() { ask('Finish recording?', 'The route is saved on this phone.', 'Finish and save', finishRec); }
+};
+function panel() {
+  const sp = `<button data-a="spot" ${fresh() ? '' : 'disabled'}>Save spot</button>`;
+  if (!navigator.geolocation) return '<p class="warn">This browser has no GPS access.</p>';
+  if (denied) return '<b>Location is blocked</b><p class="soft">On iPhone open Settings, Privacy &amp; Security, Location Services, Safari Websites. Choose While Using and turn on Precise Location. Then try again.</p><button class="go" data-a="allow">Try again</button>';
+  if (!watching && !pos) return '<b>Desert Track needs your location</b><p class="soft">It draws your route and guides you back. It stays on this phone.</p><button class="go" data-a="allow">Allow location</button>';
+  const alarm = failed ? `<p class="warn">${failed}</p>` : '';
+  if (goal) {
+    let g;
+    if (!advice || !fresh()) g = '<p class="warn" style="min-height:104px">Searching for GPS. Stay in the open.</p>';
+    else {
+      const f = facing();
+      const left = advice.arrived ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1.6 14.6-4-4L8 11l2.4 2.4L16 7.8l1.6 1.6z"/></svg>'
+        : f == null ? `<div class="compass">${fc(advice.bearing)}</div>`
+        : `<svg id="arrow" viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(${advice.bearing - f}deg)"><path d="M12 1.5 20 22l-8-4.5L4 22z"/></svg>`;
+      g = `<div class="guide ${advice.isOff ? 'off' : ''}">${left}<div><span class="soft">${esc(goal.title)}</span><b>${fd(advice.remaining)}</b><span class="${advice.isOff || advice.gap ? 'warn' : ''}">${esc(advText(advice))}</span></div></div>`;
+    }
+    return alarm + g + `<div class="row">${sp}<button data-a="end">End guidance</button></div>` + (rec ? '<p class="soft">Still recording. Keep this screen open.</p>' : '');
+  }
+  if (rec) {
+    const s = live[0];
+    return alarm + (!s ? '<p class="warn">Waiting for an accurate GPS fix. Stay in the open before you set off.</p>'
+      : interrupted ? '<p class="warn">Part of the route was missed while this screen was closed. It shows as a dashed line.</p>'
+      : wake ? '<p class="soft">Keep this screen open. Locking the phone stops recording.</p>'
+      : '<p class="warn">Set Auto-Lock to Never in Settings, Display &amp; Brightness. Locking the phone stops recording.</p>') +
+      `<div class="row">${stat('Travelled', fd(rec.dist))}${stat('Time', ft((Date.now() - rec.t) / 1000))}${s && pos ? stat('To start, direct', fd(Nav.dist(pos, s)) + ' ' + fc(Nav.bearing(pos, s))) : ''}</div>
+      <button class="go" data-a="back" ${s ? '' : 'disabled'}>Guide me back to start</button><div class="row">${sp}<button data-a="dim">Dim</button><button data-a="finish">Finish</button></div>`;
+  }
+  const state = !installed ? '<b>Add this to your Home Screen first</b><p class="soft">In Safari tap Share, then Add to Home Screen. Open it from the new icon. Routes saved here in the browser do not carry over to the icon.</p>'
+    : offlineReady ? '<p class="soft">Ready to use without signal.</p>' : '<p class="warn">Not saved for offline use yet. Keep it open with internet for a moment.</p>';
+  return alarm + state + `<button class="go" data-a="start">Start recording</button>${sp}`;
+}
+$('panel').addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) ACT[b.dataset.a](); });
+function refresh() {
+  const g = $('gps');
+  g.textContent = denied ? 'Location off' : !fresh() ? (watching ? 'Searching' : 'Location off') : `GPS ±${Math.round(pos.acc)} m`;
+  g.classList.toggle('warn', !fresh() || pos.acc > 40);
+  const h = panel(); if (h !== panelKey) { $('panel').innerHTML = panelKey = h; }
+  if (!$('dark').hidden && rec) { $('dk1').textContent = fresh() ? `GPS ±${Math.round(pos.acc)} m` : 'Searching for GPS'; $('dk2').textContent = fd(rec.dist); $('dk3').textContent = failed || ft((Date.now() - rec.t) / 1000); }
+  if (!rec) $('dark').hidden = true;
+  needDraw = true;
+}
+setInterval(refresh, 1000);
+function dim() { $('dark').hidden = false; refresh(); }
+let lastTap = 0;
+$('dark').addEventListener('pointerdown', () => { const n = Date.now(); if (n - lastTap < 450) $('dark').hidden = true; lastTap = n; });
+
+/* ---------- Offline drawing ---------- */
+const cv = $('cv'), cx = cv.getContext('2d');
+let center = null, mpp = 2, needDraw = true, viewing = null;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n);
+const probe = document.createElement('i'); probe.hidden = true; document.body.append(probe);
+const colour = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
+const shown = () => { const o = []; if (viewing) o.push({ pts: viewing.points, c: '--track', w: 5 }); if (goal && goal.guide) o.push({ pts: goal.guide.points, c: '--guide', w: 7, dest: true }); if (live.length) o.push({ pts: live, c: '--track', w: 5 }); return o; };
+function focus() { const t = shown(); return center || pos || (t[0] && t[0].pts[0]) || spots[0] || { lat: 25.0, lon: 51.2 }; }
+const step = m => { const b = 10 ** Math.floor(Math.log10(Math.max(m, 1))); return b * [1, 2, 5, 10].find(k => b * k >= m); };
+function draw() {
+  requestAnimationFrame(draw);
+  if (!needDraw || tab !== 'map' || !$('dark').hidden) return;
+  needDraw = false;
+  const W = cv.clientWidth, H = cv.clientHeight, r = devicePixelRatio || 1;
+  if (cv.width !== Math.round(W * r) || cv.height !== Math.round(H * r)) { cv.width = Math.round(W * r); cv.height = Math.round(H * r); }
+  cx.setTransform(r, 0, 0, r, 0, 0); cx.clearRect(0, 0, W, H);
+  const f = focus(), at = p => { const o = Nav.offset(p, f); return [W / 2 + o.x / mpp, H / 2 - o.y / mpp]; };
+  const ink = colour('--ink'), ground = colour('--ground');
+  const st = step(mpp * 90), gap = st / mpp, K = Math.PI / 180 * 6371008.8, mod = (a, b) => ((a % b) + b) % b;
+  cx.strokeStyle = ink; cx.globalAlpha = .1; cx.lineWidth = 1; cx.beginPath();
+  for (let x = mod(W / 2 - (f.lon * K * Math.cos(f.lat * Math.PI / 180) % st) / mpp, gap); x < W; x += gap) { cx.moveTo(x, 0); cx.lineTo(x, H); }
+  for (let y = mod(H / 2 + (f.lat * K % st) / mpp, gap); y < H; y += gap) { cx.moveTo(0, y); cx.lineTo(W, y); }
+  cx.stroke(); cx.globalAlpha = 1;
+  const dot = (p, rad, c) => { cx.fillStyle = c; cx.beginPath(); cx.arc(p[0], p[1], rad, 0, 7); cx.fill(); };
+  const label = (t, p) => { cx.font = '600 13px -apple-system,system-ui,sans-serif'; const w = Math.min(cx.measureText(t).width, 170); cx.globalAlpha = .88; cx.fillStyle = ground; cx.fillRect(p[0] - w / 2 - 5, p[1] + 12, w + 10, 20); cx.globalAlpha = 1; cx.fillStyle = ink; cx.textAlign = 'center'; cx.fillText(t, p[0], p[1] + 26, 170); };
+  for (const t of shown()) {
+    const c = colour(t.c), solid = new Path2D(), dash = new Path2D(); let l = null;
+    t.pts.forEach((p, i) => { const q = at(p);
+      if (!l) { solid.moveTo(...q); l = q; }
+      else if (p.gap) { dash.moveTo(...l); dash.lineTo(...q); solid.moveTo(...q); l = q; }
+      else if (Math.abs(q[0] - l[0]) + Math.abs(q[1] - l[1]) >= 2 || i === t.pts.length - 1 || t.pts[i + 1].gap) { solid.lineTo(...q); l = q; } });
+    cx.strokeStyle = c; cx.lineCap = cx.lineJoin = 'round'; cx.lineWidth = t.w; cx.stroke(solid);
+    cx.lineWidth = 3; cx.setLineDash([4, 9]); cx.stroke(dash); cx.setLineDash([]);
+    const e = at(t.dest ? t.pts[t.pts.length - 1] : t.pts[0]); dot(e, 9, '#fff'); dot(e, 6, c);
+    if (t.dest || !(goal && goal.guide && Nav.dist(t.pts[0], goal.guide.points[goal.guide.points.length - 1]) < 30)) label(t.dest ? 'Destination' : 'Start', e);
+  }
+  for (const s of spots) { const p = at(s); if (p[0] < -80 || p[1] < -60 || p[0] > W + 80 || p[1] > H + 60) continue;
+    dot(p, 12, '#fff'); dot(p, 10, s.kind === 'hazard' ? '#a8101f' : '#1f5c45'); cx.fillStyle = '#fff'; cx.font = '700 12px system-ui'; cx.textAlign = 'center'; cx.fillText(s.kind === 'hazard' ? '!' : KINDS[s.kind][0], p[0], p[1] + 4.5); label(s.name, p); }
+  if (pos) { const p = at(pos), c = colour('--guide'), a = pos.acc / mpp;
+    if (a > 14) { cx.globalAlpha = .13; dot(p, Math.min(a, 3000), c); cx.globalAlpha = 1; }
+    dot(p, 12, '#fff'); dot(p, 9, fresh() ? c : '#777');
+    if (facing() != null) { cx.save(); cx.translate(...p); cx.rotate(facing() * Math.PI / 180); cx.fillStyle = c; cx.beginPath(); cx.moveTo(0, -26); cx.lineTo(9, -12); cx.lineTo(-9, -12); cx.fill(); cx.restore(); } }
+  cx.strokeStyle = cx.fillStyle = ink; cx.lineWidth = 2; cx.beginPath(); cx.moveTo(16, H - 20); cx.lineTo(16, H - 14); cx.lineTo(16 + gap, H - 14); cx.lineTo(16 + gap, H - 20); cx.stroke();
+  cx.textAlign = 'left'; cx.font = '600 13px system-ui'; cx.fillText((st >= 1000 ? st / 1000 + ' km' : st + ' m') + ', north up', 20, H - 24);
+}
+const zoom = k => { mpp = Math.min(2000, Math.max(.1, mpp * k)); needDraw = true; };
+function fit() {
+  let p = shown().flatMap(t => t.pts); if (!p.length) p = spots.slice(); if (pos && !viewing) p.push(pos); if (!p.length) return;
+  let s = 90, n = -90, w = 180, e = -180; for (const q of p) { s = Math.min(s, q.lat); n = Math.max(n, q.lat); w = Math.min(w, q.lon); e = Math.max(e, q.lon); }
+  center = { lat: (s + n) / 2, lon: (w + e) / 2 }; const o = Nav.offset({ lat: n, lon: e }, { lat: s, lon: w });
+  mpp = Math.min(2000, Math.max(.3, o.x / (cv.clientWidth * .7), o.y / (cv.clientHeight * .65))); needDraw = true;
+}
+$('zin').onclick = () => zoom(1 / 1.8); $('zout').onclick = () => zoom(1.8); $('fit').onclick = fit; $('me').onclick = () => { center = null; needDraw = true; };
+const fingers = new Map();
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]); });
+cv.addEventListener('pointermove', e => {
+  if (!fingers.has(e.pointerId)) return;
+  const o = [...fingers.values()], span = a => a.length > 1 ? Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) : 0, mid = a => [a.reduce((s, p) => s + p[0], 0) / a.length, a.reduce((s, p) => s + p[1], 0) / a.length];
+  fingers.set(e.pointerId, [e.clientX, e.clientY]); const n = [...fingers.values()];
+  const a = mid(o), b = mid(n), f = focus(), K = Math.PI / 180 * 6371008.8;
+  center = { lat: f.lat + (b[1] - a[1]) * mpp / K, lon: f.lon - (b[0] - a[0]) * mpp / (K * Math.cos(f.lat * Math.PI / 180)) };
+  if (n.length > 1 && span(n) > 10) zoom(span(o) / span(n)); needDraw = true;
+});
+for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, e => fingers.delete(e.pointerId));
+addEventListener('resize', () => { needDraw = true; });
+
+/* ---------- Dialogs ---------- */
+const dlg = $('dlg');
+function form(html, submit) {
+  dlg.innerHTML = `<form>${html}</form>`; if (dlg.open) dlg.close(); dlg.showModal();
+  dlg.querySelector('form').onsubmit = e => { e.preventDefault(); if (submit() !== false) dlg.close(); };
+  dlg.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => dlg.close(); });
+}
+const note = (h, t) => form(`<h2>${esc(h)}</h2><p>${esc(t)}</p><button class="go">OK</button>`, () => {});
+const ask = (h, t, yes, run) => form(`<h2>${esc(h)}</h2><p>${esc(t)}</p><button class="go">${yes}</button><button type="button" data-close>Cancel</button>`, () => { setTimeout(run); });
+const tried = async p => { try { await p; } catch { note('Not saved', 'This phone refused to store the change. Free some space and try again.'); } };
+function rename(r, title = 'Rename route') {
+  form(`<h2>${title}</h2><label>Route name<input id="rn" value="${esc(r.name)}" autocomplete="off"></label><button class="go">Save name</button>`, () => { r.name = $('rn').value.trim() || r.name; tried(put('routes', r)); lists(); });
+}
+const parse = s => { const m = s.trim().split(/[\s,;]+/).map(Number); return m.length === 2 && m.every(isFinite) && Math.abs(m[0]) <= 90 && Math.abs(m[1]) <= 180 && s.trim() ? m : null; };
+function editSpot(s, blank) {
+  const here = !s && !blank && fresh() ? { lat: pos.lat, lon: pos.lon } : null, at = s || here, co = at ? `${at.lat.toFixed(6)}, ${at.lon.toFixed(6)}` : '';
+  form(`<h2>${s ? 'Spot' : 'New spot'}</h2>${s ? '<button type="button" class="go" id="sgo">Guide me here</button>' : ''}
+    <label>Name<input id="sn" value="${esc(s ? s.name : '')}" autocomplete="off"></label>
+    <label>Type<select id="sk">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${s && s.kind === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    <label>Note<textarea id="so" rows="2">${esc(s ? s.note : '')}</textarea></label>
+    <label>Latitude, longitude<input id="sc" value="${co}" placeholder="25.286100, 51.534800" autocomplete="off"></label><p class="warn" id="se" hidden>Enter two decimal numbers, such as 25.286100, 51.534800.</p>
+    <button class="${s ? '' : 'go'}">Save</button><button type="button" data-close>Cancel</button>${s ? '<button type="button" class="del" id="sd">Delete spot</button>' : ''}`, () => {
+    const text = $('sc').value, c = parse(text); if (!c) { $('se').hidden = false; return false; }
+    const kind = $('sk').value, same = at && text === co;
+    const n = { id: s ? s.id : newId(), t: s ? s.t : Date.now(), kind, name: $('sn').value.trim() || KINDS[kind] + ' ' + when(Date.now()), note: $('so').value.trim(), lat: same ? at.lat : c[0], lon: same ? at.lon : c[1] };
+    if (s) spots[spots.indexOf(s)] = n; else spots.unshift(n);
+    tried(put('spots', n)); lists(); refresh();
+  });
+  if (s) {
+    $('sgo').onclick = () => { dlg.close(); setGoal({ spot: s, title: s.name, done: 'You are at this spot' }); };
+    $('sd').onclick = () => ask('Delete this spot?', 'It cannot be recovered.', 'Delete spot', () => { spots = spots.filter(x => x !== s); tried(tx(['spots'], t => t.objectStore('spots').delete(s.id))); lists(); });
+  }
+}
+
+/* ---------- Lists ---------- */
+function lists() {
+  $('routes').innerHTML = routes.map((r, i) => `<button class="item" data-i="${i}"><div><b>${esc(r.name)}</b><span class="soft">${when(r.t)}</span></div><div>${fd(r.dist)}</div></button>`).join('') || '<p class="empty">No routes yet. Tap Start recording on the Map tab before you leave the road.</p>';
+  if (pos) spots.sort((a, b) => Nav.dist(pos, a) - Nav.dist(pos, b));
+  $('spots').innerHTML = spots.map((s, i) => `<button class="item" data-i="${i}"><div><b>${esc(s.name)}</b><span class="soft">${esc(s.note || KINDS[s.kind])}</span></div><div>${pos ? fd(Nav.dist(pos, s)) + ' ' + fc(Nav.bearing(pos, s)) : ''}</div></button>`).join('') || '<p class="empty">No spots yet. Tap Save spot on the Map tab to keep the place where you are.</p>';
+}
+$('spots').onclick = e => { const b = e.target.closest('[data-i]'); if (b) editSpot(spots[b.dataset.i]); };
+$('addspot').onclick = () => editSpot(null, true);
+$('routes').onclick = async e => {
+  const b = e.target.closest('[data-i]'); if (!b) return;
+  const r = routes[b.dataset.i], pts = await getPoints(r.id); if (!pts.length) return note('No points', 'This route has no saved points.');
+  // A round trip has its farthest point as the useful outward destination.
+  let far = pts.length - 1; const round = Nav.dist(pts[0], pts[far]) <= 150;
+  if (round) pts.forEach((p, i) => { if (Nav.dist(pts[0], p) > Nav.dist(pts[0], pts[far])) far = i; });
+  form(`<h2>${esc(r.name)}</h2><div class="row">${stat('Distance', fd(r.dist))}${r.end ? stat('Time', ft((r.end - r.t) / 1000)) : ''}</div>
+    <button type="button" class="go" id="r1">Guide me to the start</button><button type="button" id="r2">${round ? 'Follow to the farthest point' : 'Follow to the end'}</button><button type="button" id="r3">View on map</button>
+    <div class="row"><button type="button" id="r4">Rename</button><button type="button" id="r5">Share file</button></div><button type="button" class="del" id="r6">Delete route</button><button type="button" data-close>Close</button>`, () => {});
+  const on = (id, f) => { $(id).onclick = () => { dlg.close(); f(); }; };
+  on('r1', () => toStart(pts, 'Start of ' + r.name, 'You are at the start of this route'));
+  on('r2', () => setGoal({ guide: Nav.guide(pts.slice(0, far + 1), false), title: r.name, done: round ? 'You are at the farthest point' : 'You are at the end of this route' }));
+  on('r3', () => { viewing = { id: r.id, points: pts }; show('map'); requestAnimationFrame(fit); });
+  on('r4', () => rename(r));
+  $('r5').onclick = () => share(r.name, Nav.gpx([{ name: r.name, points: pts }], []));
+  on('r6', () => ask('Delete this route?', 'It cannot be recovered.', 'Delete route', async () => { routes = routes.filter(x => x !== r); if (viewing && viewing.id === r.id) viewing = null; await tried(dropRoute(r.id)); lists(); }));
+};
+async function share(name, text) {
+  const file = new File([text], name.replace(/[\\/:?%*|"<>]/g, '-') + '.gpx', { type: 'application/gpx+xml' });
+  try { if (navigator.canShare && navigator.canShare({ files: [file] })) return await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+}
+$('more').onclick = async () => {
+  const tracks = []; for (const r of routes) tracks.push({ name: r.name, points: await getPoints(r.id) });
+  const text = Nav.gpx(tracks, spots);
+  form(`<h2>Backup</h2><p>Deleting the icon deletes your routes and spots, so keep a copy in Files or iCloud.</p><button type="button" class="go" id="b1" ${routes.length + spots.length ? '' : 'disabled'}>Save a copy</button><button type="button" id="b2">Import a GPX file</button><button type="button" data-close>Close</button>`, () => {});
+  $('b1').onclick = () => share('Desert Track backup', text); $('b2').onclick = () => { dlg.close(); $('file').click(); };
+};
+$('file').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const x = new DOMParser().parseFromString(await f.text(), 'application/xml'), tags = (n, t) => [...n.getElementsByTagNameNS('*', t)], txt = (n, t) => { const c = [...n.children].find(k => k.localName === t); return c ? c.textContent.trim() : ''; };
+  const co = n => { const a = n.getAttribute('lat'), o = n.getAttribute('lon'), lat = +a, lon = +o; return a && o && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null; };
+  let nr = 0, ns = 0;
+  try {
+    for (const t of [...tags(x, 'trk'), ...tags(x, 'rte')]) {
+      const pts = [], segs = t.localName === 'rte' ? [t] : tags(t, 'trkseg');
+      segs.forEach(s => { let first = true; for (const n of [...tags(s, 'trkpt'), ...tags(s, 'rtept')]) { const c = co(n); if (!c) continue; pts.push({ ...c, alt: +txt(n, 'ele') || 0, acc: 0, t: Date.parse(txt(n, 'time')) || 0, gap: first && pts.length > 0 }); first = false; } });
+      if (!pts.length) continue;
+      const r = { id: newId(), name: txt(t, 'name') || 'Imported route', t: pts[0].t || Date.now(), end: pts[0].t ? pts[pts.length - 1].t : null, dist: Nav.length(pts), active: false };
+      await addPoints(r.id, pts); await put('routes', r); routes.unshift(r); nr++;
+    }
+    for (const n of tags(x, 'wpt')) { const c = co(n); if (!c) continue; const name = txt(n, 'name') || 'Imported spot'; if (spots.some(s => s.name === name && Nav.dist(s, c) < 1)) continue;
+      const k = txt(n, 'type'), s = { id: newId(), t: Date.parse(txt(n, 'time')) || Date.now(), kind: Object.hasOwn(KINDS, k) ? k : 'place', name, note: txt(n, 'desc'), ...c }; await put('spots', s); spots.unshift(s); ns++; }
+  } catch { note('Import stopped', 'This phone refused to store everything in the file.'); lists(); return; }
+  lists(); note(nr + ns ? 'Imported' : 'Nothing found', nr + ns ? `Routes: ${nr}. New spots: ${ns}.` : 'That file has no routes or new spots.');
+};
+function show(t) {
+  if (t === 'map' && tab === 'map') viewing = null;
+  tab = t; for (const v of ['map', 'routes', 'spots']) $('v-' + v).hidden = v !== t;
+  document.querySelectorAll('nav button').forEach(b => b.dataset.tab === t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  if (t !== 'map') { viewing = null; center = null; lists(); } needDraw = true;
+}
+document.querySelector('nav').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) show(b.dataset.tab); };
+
+/* ---------- Start ---------- */
+(async () => {
+  try {
+    db = await open(); spots = await all('spots');
+    const rs = (await all('routes')).sort((a, b) => b.t - a.t); routes = rs.filter(r => !r.active);
+    rec = rs.find(r => r.active) || null;            // closed mid-recording: carry on
+    if (rec) { live = await getPoints(rec.id); rec.dist = Nav.length(live); resumed = true; interrupted = live.some(p => p.gap); }
+  } catch { failed = 'Storage is not available, so nothing can be saved. Turn off Private Browsing.'; }
+  try { const p = await navigator.permissions.query({ name: 'geolocation' }); if (p.state === 'granted') watch(); } catch {}
+  if (rec) watch();
+  keepAwake(); refresh(); draw();
+  if ('serviceWorker' in navigator) { try { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; offlineReady = true; refresh(); } catch {} }
+})();
+}
+</script></body></html>
